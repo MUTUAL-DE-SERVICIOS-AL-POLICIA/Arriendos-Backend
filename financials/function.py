@@ -19,7 +19,7 @@ def Make_Warranty_Form(request, rental_id):
     serializer = serializer_class(rental)
     rental = serializer.data
     contract_number = rental.get("contract_number")
-    director = "Cnl. MSc. CAD. LUCIO ENRIQUE RENÉ JIMÉNEZ VARGAS"
+    director = "Cnl. MSc. CAD. ENZO EDUARDO GARECA LA FUENTE"
     customer = rental.get("customer")
     contacts = customer.get("contacts")
     institution_name = customer.get("institution_name", None)
