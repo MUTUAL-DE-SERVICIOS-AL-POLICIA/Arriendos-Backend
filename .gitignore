@@ -1,14 +1,17 @@
-### Django ###
+# Environment files — NUNCA commitear credenciales reales
+.env
+.env.local
+.env.pruebas
+.env.produccion
+
+# Django ###
 *.log
+logs/*.log
+logs/*/
 *.pot
 *.pyc
 __pycache__/
 local_settings.py
-Arriendos_Backend/settings.py
-property_photos
-products/migrations/0001_initial.py
-db.sqlite3
-db.sqlite3-journal
 media
 
 # If your build process includes running collectstatic, then you probably don't need or want to include staticfiles/

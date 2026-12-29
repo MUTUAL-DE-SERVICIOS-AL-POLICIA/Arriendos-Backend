@@ -1,0 +1,56 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: arriendos-backend
+    ports:
+      - "${BACKEND_PORT:-9005}:9005"
+    env_file:
+      - .env
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - backend_media:/app/media
+      - backend_logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'gunicorn|manage.py runserver' > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+    networks:
+      - arriendos-network
+
+  frontend:
+    build:
+      context: ../arriendos-frontend
+      dockerfile: dockerfile
+      args:
+        VITE_DEPLOY_ENV: ${VITE_DEPLOY_ENV:-prod}
+        VITE_HOST_BACKEND: ${VITE_HOST_BACKEND:-}
+    container_name: arriendos-frontend
+    ports:
+      - "${FRONTEND_PORT:-9006}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:80/ > /dev/null 2>&1 || wget -q -O- http://localhost:80/ > /dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - arriendos-network
+
+volumes:
+  backend_media:
+  backend_logs:
+
+networks:
+  arriendos-network:
+    driver: bridge

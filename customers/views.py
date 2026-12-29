@@ -1,49 +1,55 @@
-from django.shortcuts import render
 from rest_framework.response import Response
 from .serializer import CustomerSerializer, Customer_typeSerializer, CustomersSerializer
 from .models import Customer, Customer_type, Contact
 from leases.models import Rental
 import math
 from rest_framework import status, generics
-from django.db.models import Q
+from django.db.models import Q, Prefetch
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from .permissions import *
+from roles.permissions import HasModulePermission
 from rest_framework.permissions import IsAuthenticated
 from threadlocals.threadlocals import set_thread_variable
 import requests
 from django.conf import settings
 import re
+import logging
+
+logger = logging.getLogger('business')
 
 class Customer_Type_Api(generics.GenericAPIView):
     serializer_class = Customer_typeSerializer
     queryset = Customer_type.objects.all()
-    permission_classes = [IsAuthenticated, HasViewCustomerTypePermission,HasAddCustomerTypePermission]
-    def get_permissions(self):
-        set_thread_variable('thread_user', self.request.user)
-        if self.request.method == 'GET':
-            return [HasViewCustomerTypePermission()]
-        if self.request.method == 'POST':
-            return [HasAddCustomerTypePermission()]
+    permission_classes = [IsAuthenticated, HasModulePermission]
+    rbac_module = 'customers'
     def get(self, request, *args, **kwargs):
-        page_num = int(request.GET.get('page', 0))
-        limit_num = int(request.GET.get('limit', self.queryset.count()))
-        start_num = (page_num) * limit_num
-        end_num = limit_num * (page_num + 1)
+        set_thread_variable('thread_user', request.user)
+        try:
+            page_num = int(request.GET.get('page', 0))
+            limit_num = int(request.GET.get('limit', 10))
+        except (ValueError, TypeError):
+            return Response({"error": "Parámetros 'page' y 'limit' deben ser numéricos"}, status=status.HTTP_400_BAD_REQUEST)
         search_param = request.GET.get('search')
         customers = Customer_type.objects.all().order_by('id')
-        total_customers = customers.count()
         if search_param:
             customers = customers.filter(name__icontains=search_param)
-        serializer = self.serializer_class(customers[start_num:end_num], many=True)
+        total_customers = customers.count()
+        if limit_num == -1:
+            paginated = customers
+        else:
+            start_num = (page_num) * limit_num
+            end_num = limit_num * (page_num + 1)
+            paginated = customers[start_num:end_num]
+        serializer = self.serializer_class(paginated, many=True)
         return Response({
             "status": "success",
             "total": total_customers,
             "page": page_num,
-            "last_page": math.ceil(total_customers/ limit_num),
+            "last_page": math.ceil(total_customers/ limit_num) if limit_num > 0 else 0,
             "customer_type": serializer.data
         })
     def post(self, request, *args, **kwargs):
+        set_thread_variable('thread_user', request.user)
         serializer = self.serializer_class(data=request.data)
         if serializer.is_valid():
             serializer.save()
@@ -54,25 +60,22 @@ class Customer_Type_Api(generics.GenericAPIView):
 class Customer_Type_Detail(generics.GenericAPIView):
     queryset = Customer_type.objects.all()
     serializer_class = Customer_typeSerializer
-    permission_classes = [IsAuthenticated,HasViewCustomerTypePermission,HasChangeCustomerTypePermission]
-    def get_permissions(self):
-        set_thread_variable('thread_user', self.request.user)
-        if self.request.method == 'GET':
-            return [HasViewCustomerTypePermission()]
-        if self.request.method == 'PATCH':
-            return [HasChangeCustomerTypePermission()]
+    permission_classes = [IsAuthenticated, HasModulePermission]
+    rbac_module = 'customers'
     def get_customer_type(self, pk, *args, **kwargs):
         try:
             return Customer_type.objects.get(pk=pk)
-        except:
+        except Customer_type.DoesNotExist:
             return None
     def get(self,request, pk, *args, **kwargs):
+        set_thread_variable('thread_user', request.user)
         customer_type = self.get_customer_type(pk=pk)
         if customer_type == None:
             return Response({"error": f"Customer_type with id: {pk} not found"}, status=status.HTTP_404_NOT_FOUND)
         serializer = self.serializer_class(customer_type)
         return Response({"data": {"customer_type": serializer.data}}, status=status.HTTP_200_OK)
     def patch(self, request, pk):
+        set_thread_variable('thread_user', request.user)
         customer_type = self.get_customer_type(pk)
         if customer_type == None:
             return Response({"error": "Customer type not found"}, status=status.HTTP_404_NOT_FOUND)
@@ -119,65 +122,90 @@ request_body_schema = openapi.Schema(
         'institution': institution_schema,
     }
 )
+class Customer_Filter_Options(generics.GenericAPIView):
+    """Endpoint para obtener las opciones de filtro de clientes (tipos de cliente)"""
+    permission_classes = [IsAuthenticated, HasModulePermission]
+    rbac_module = 'customers'
+    def get(self, request):
+        customer_types = list(Customer_type.objects.values('id', 'name').order_by('id'))
+        return Response({"status": "success", "customer_types": customer_types})
+
+
 class Customer_Api(generics.GenericAPIView):
     serializer_class = CustomersSerializer
     queryset = Customer.objects.all()
-    permission_classes = [IsAuthenticated, HasViewCustomerPermission,HasAddCustomerPermission]
-    def get_permissions(self):
-        set_thread_variable('thread_user', self.request.user)
-        if self.request.method == 'GET':
-            return [HasViewCustomerPermission()]
-        if self.request.method == 'POST':
-            return [HasAddCustomerPermission()]
+    permission_classes = [IsAuthenticated, HasModulePermission]
+    rbac_module = 'customers'
     @swagger_auto_schema(
     operation_description="Search es opcional para buscar el cliente",
     manual_parameters=[search],
     )
     def get(self, request, *args, **kwargs):
+        set_thread_variable('thread_user', request.user)
         serializer_class = CustomersSerializer
-        page_num = int(request.GET.get('page', 0))
-        limit_num = int(request.GET.get('limit', self.queryset.count()))
-        start_num = (page_num) * limit_num
-        end_num = limit_num * (page_num + 1)
+        try:
+            page_num = int(request.GET.get('page', 0))
+            limit_num = int(request.GET.get('limit', 10))
+        except (ValueError, TypeError):
+            return Response({"error": "Parámetros 'page' y 'limit' deben ser numéricos"}, status=status.HTTP_400_BAD_REQUEST)
         search_param = request.GET.get('search')
+        search_nit = request.GET.get('search_nit', '')
+        search_name = request.GET.get('search_name', '')
+        customer_type_id = request.GET.get('customer_type_id', '')
+        contact_search = request.GET.get('contact_search', '')
+        customers = Customer.objects.select_related('customer_type').prefetch_related(
+            Prefetch('contact_set', queryset=Contact.objects.filter(is_active=True).order_by('id'))
+        )
         if search_param:
-            customers = Customer.objects.all()
             customers = customers.filter(
                 Q(contact__name__icontains=search_param) |
                 Q(contact__ci_nit__icontains=search_param) |
                 Q(institution_name__icontains=search_param) |
                 Q(nit__icontains=search_param)
             ).distinct()
-            total_customers = customers.count()
-            serializer = serializer_class(customers[start_num:end_num], many=True)
-            return Response({
-            "status": "success",
-            "total": total_customers,
-            "page": page_num,
-            "last_page": math.ceil(total_customers/ limit_num),
-            "customers": serializer.data
-            })
+        if search_nit:
+            customers = customers.filter(
+                Q(contact__ci_nit__icontains=search_nit) |
+                Q(nit__icontains=search_nit)
+            ).distinct()
+        if search_name:
+            customers = customers.filter(
+                Q(contact__name__icontains=search_name) |
+                Q(institution_name__icontains=search_name)
+            ).distinct()
+        if customer_type_id:
+            customers = customers.filter(customer_type_id=customer_type_id)
+        if contact_search:
+            customers = customers.filter(
+                Q(contact__phone__icontains=contact_search)
+            ).distinct()
+        customers = customers.order_by('id')
+        total_customers = customers.count()
+        if limit_num == -1:
+            paginated = customers
         else:
-            customers = Customer.objects.all().order_by('id')
-            total_customers = customers.count()
-            serializer = serializer_class(customers[start_num:end_num], many=True)
-            return Response({
+            start_num = (page_num) * limit_num
+            end_num = limit_num * (page_num + 1)
+            paginated = customers[start_num:end_num]
+        serializer = serializer_class(paginated, many=True)
+        return Response({
             "status": "success",
             "total": total_customers,
             "page": page_num,
-            "last_page": math.ceil(total_customers/ limit_num),
+            "last_page": math.ceil(total_customers/ limit_num) if limit_num > 0 else 0,
             "customers": serializer.data
-            })
+        })
 
     @swagger_auto_schema(
     operation_description="Se envia customer o institution segun el tipo de cliente",
     request_body=request_body_schema
     )
     def post(self, request, *args, **kwargs):
+        set_thread_variable('thread_user', request.user)
         try:
             customer_type_req = request.data["customer_type"]
             customer_type = Customer_type.objects.get(pk=customer_type_req)
-        except:
+        except Customer_type.DoesNotExist:
             return Response({"error":"Customer type no válido"},status=status.HTTP_404_NOT_FOUND)
         if customer_type is not None:
             customer_type_id = customer_type.id
@@ -185,8 +213,11 @@ class Customer_Api(generics.GenericAPIView):
                 institutions_data = request.data["institution"]
                 institution_name =institutions_data.get("name", None)
                 nit = institutions_data.get("nit", None)
-                contacts = institutions_data.get("contacts")
+                contacts = institutions_data.get("contacts", [])
                 if institution_name is None or nit is None:
+                    return Response({"error":"los campos no son válidos"}, status=status.HTTP_400_BAD_REQUEST)
+                if not contacts:
+                    return Response({"error":"Se requiere al menos un contacto"}, status=status.HTTP_400_BAD_REQUEST)
                     return Response({"error":"los campos no son válidos"}, status=status.HTTP_400_BAD_REQUEST)
                 if Customer.objects.filter(nit=nit).exists():
                     return Response({"error":"La institucion ya esta registrada"}, status=status.HTTP_400_BAD_REQUEST)
@@ -256,31 +287,35 @@ request_body_schema = openapi.Schema(
 class Customer_Detail(generics.GenericAPIView):
     queryset = Customer.objects.all()
     serializer_class = CustomerSerializer
-    permission_classes = [IsAuthenticated,HasChangeCustomerPermission]
-    def get_permissions(self):
-        set_thread_variable('thread_user', self.request.user)
-        if self.request.method == 'PATCH':
-            return [HasChangeCustomerPermission()]
-        if self.request.method == 'DELETE':
-            return [HasDeleteCustomerPermission()]
+    permission_classes = [IsAuthenticated, HasModulePermission]
+    rbac_module = 'customers'
     def get_customer(self, pk, **kwargs):
         try:
             return Customer.objects.get(pk=pk)
-        except:
+        except Customer.DoesNotExist:
             return None
     @swagger_auto_schema(
     operation_description="Para editar clientes se envia customer o institution segun el tipo de cliente, en contactos el id es opcional",
     request_body=request_body_schema
     )
     def patch(self, request, pk, **kwargs):
-        customer = Customer.objects.get(pk=pk)
-        customer_type = Customer_type.objects.get(pk=customer.customer_type_id)
+        set_thread_variable('thread_user', request.user)
+        try:
+            customer = Customer.objects.get(pk=pk)
+        except Customer.DoesNotExist:
+            return Response({"error": "Cliente no encontrado"}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            customer_type = Customer_type.objects.get(pk=customer.customer_type_id)
+        except Customer_type.DoesNotExist:
+            return Response({"error": "Tipo de cliente no válido"}, status=status.HTTP_404_NOT_FOUND)
         if customer_type.is_institution == True:
-            institutions_data = request.data["institution"]
+            institutions_data = request.data.get("institution")
+            if institutions_data is None:
+                return Response({"error": "Datos de institución requeridos"}, status=status.HTTP_400_BAD_REQUEST)
             institution_name = institutions_data.get("name")
             institution_nit = institutions_data.get("nit")
-            contacts = institutions_data.get("contacts")
-            institution = Customer.objects.get(pk=pk)
+            contacts = institutions_data.get("contacts", [])
+            institution = customer
             institution.institution_name = institution_name
             institution.nit = institution_nit
             institution.save()
@@ -299,7 +334,10 @@ class Customer_Detail(generics.GenericAPIView):
                 if contact_id is None:
                     Contact.objects.create(degree=degree, name=name, ci_nit=ci_nit, phone=phone, customer_id=institution.id, nup=nup, is_customer=False)
                 else:
-                    contact_data = Contact.objects.get(pk=contact_id)
+                    try:
+                        contact_data = Contact.objects.get(pk=contact_id)
+                    except Contact.DoesNotExist:
+                        return Response({"error": f"Contacto con id {contact_id} no encontrado"}, status=status.HTTP_404_NOT_FOUND)
                     contact_data.name = name
                     contact_data.ci_nit = ci_nit
                     contact_data.phone = phone
@@ -309,13 +347,18 @@ class Customer_Detail(generics.GenericAPIView):
                     contact_data.save()
             return Response({"message": "Institución actualizada"}, status=status.HTTP_200_OK)
         else:
-            customers = request.data["customer"]
+            customers = request.data.get("customer")
+            if customers is None:
+                return Response({"error": "Datos del cliente requeridos"}, status=status.HTTP_400_BAD_REQUEST)
             degree = customers.get("degree", None)
             name = customers.get("name")
             phone = customers.get("phone", None)
             ci_nit = customers.get("ci_nit")
             nup = customers.get("nup", None)
-            customer_data = Contact.objects.get(customer_id =customer.id)
+            try:
+                customer_data = Contact.objects.get(customer_id=customer.id)
+            except Contact.DoesNotExist:
+                return Response({"error": "Contacto del cliente no encontrado"}, status=status.HTTP_404_NOT_FOUND)
             customer_data.name = name
             customer_data.ci_nit = ci_nit
             customer_data.phone = phone
@@ -324,18 +367,21 @@ class Customer_Detail(generics.GenericAPIView):
             customer_data.save()
             return Response({"message":"Cliente actualizado"}, status=status.HTTP_200_OK)
     def delete(self, request, pk, **kwargs):
+        set_thread_variable('thread_user', request.user)
         try:
             customer = Customer.objects.get(pk=pk)
             rental = Rental.objects.filter(customer=customer).first()
             if rental:
                 if rental.state_id != 5:
-                    return Response({"error": "El cliente tiene un alquiler."}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response({"error": "El cliente tiene un alquiler activo."}, status=status.HTTP_400_BAD_REQUEST)
             customer.delete()
-            return Response({'message': 'Cliente eliminado exitosamente'})
+            return Response({'message': 'Cliente eliminado exitosamente'}, status=status.HTTP_204_NO_CONTENT)
         except Customer.DoesNotExist:
-            return Response({"error": "El cliente no existe."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "El cliente no existe."}, status=status.HTTP_404_NOT_FOUND)
 
 class identify_affiliate(generics.GenericAPIView):
+    permission_classes = [IsAuthenticated, HasModulePermission]
+    rbac_module = 'customers'
     def get_token_access(self):
         url = f'{settings.MICROSERVICE_API_URL}/auth/login_ext'
         username = settings.MICROSERVICE_API_USERNAME
@@ -384,7 +430,7 @@ class identify_affiliate(generics.GenericAPIView):
                         return({"data":array, "is_police":True})
             return ({'error':'no hay afiliado con ese ci,', "is_police":False})
         else:
-            return ({'error': 'Error en la solicitud al microservicio'})
+            return ({'error': 'Error en la solicitud al microservicio', 'is_police': False})
     def get_spouse(self, id_card):
         token_de_autenticacion = self.get_token_access()
         url_spouse = f'{settings.MICROSERVICE_API_URL}/affiliate/spouse_ext'
@@ -444,12 +490,18 @@ class identify_affiliate(generics.GenericAPIView):
             return Response(police_response["data"])
         return Response({"error": "No existe el afiliado"}, status=status.HTTP_404_NOT_FOUND)
 def customer_data(rental_id):
-    rental= Rental.objects.get(pk=rental_id)
+    try:
+        rental= Rental.objects.get(pk=rental_id)
+    except Rental.DoesNotExist:
+        return {"name":"","nit":"","nup":"","institution_name":"","institution_nit":""}
     customer=rental.customer
-    contact=Contact.objects.get(pk=customer.id)
-    name = contact.name
-    nit = contact.ci_nit
-    nup=contact.nup
+    try:
+        contact=Contact.objects.filter(customer_id=customer.id).first()
+    except Exception:
+        contact=None
+    name = contact.name if contact else ""
+    nit = contact.ci_nit if contact else ""
+    nup=contact.nup if contact else ""
     institution_name=""
     institution_nit=""
     if customer.institution_name is not None:

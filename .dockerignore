@@ -1,0 +1,34 @@
+# No copiar secretos, entorno local ni artefactos al contexto de build
+.env
+.env.*
+!.env.example
+
+# Python / entornos locales
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage/
+build/
+dist/
+*.egg-info/
+
+# Datos y logs locales
+media/
+logs/
+*.log
+
+# Repositorio y editores
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+
+# Documentacion pesada no necesaria en la imagen
+MANUAL_TECNICO.pdf
