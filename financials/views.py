@@ -496,13 +496,19 @@ class Edit_warranty(generics.RetrieveUpdateAPIView):
 class Warranty_Return_Request(generics.GenericAPIView):
     permission_classes = [IsAuthenticated, HasModulePermission]
     rbac_module = 'documents'
+    rbac_action_map = {'POST': 'view'}
     @swagger_auto_schema(
     operation_description="Solicitud de devolución de garantía",
-    manual_parameters=[rental],
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        properties={
+            'rental': openapi.Schema(type=openapi.TYPE_INTEGER),
+        },
+    ),
     )
-    def get(self, request, *args, **kwargs):
+    def post(self, request, *args, **kwargs):
         set_thread_variable('thread_user', request.user)
-        rental = request.GET.get('rental', None)
+        rental = request.data.get('rental', None)
         if rental is None:
             return Response({"error": "No se ha enviado rental"}, status=status.HTTP_404_NOT_FOUND)
         try:
@@ -531,7 +537,6 @@ class Discount_warranty(generics.GenericAPIView):
     serializer_class = Warranty_Movement_Serializer
     permission_classes = [IsAuthenticated, HasModulePermission]
     rbac_module = 'financials'
-    rbac_export = True
     @swagger_auto_schema(
     operation_description="API para registro de descuentos por daños",
     request_body=request_body_schema

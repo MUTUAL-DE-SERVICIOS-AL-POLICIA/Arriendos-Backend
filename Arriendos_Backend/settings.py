@@ -26,6 +26,7 @@ from pathlib import Path
 from datetime import timedelta
 import os
 import sys
+from django.core.exceptions import ImproperlyConfigured
 
 # ============================================================
 # 1. PATHS
@@ -38,14 +39,34 @@ if str(BASE_DIR) not in sys.path:
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
+# Cargar .env para ejecuciones locales (Docker usa --env-file/variables).
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(str(BASE_DIR), '.env'))
+except ImportError:
+    pass
+
 # ============================================================
 # 2. SECURITY
 # ============================================================
+ENVIRONMENT = os.environ.get('ENVIRONMENT', 'development').strip().lower()
+
 # IMPORTANTE: Genera una clave unica por entorno:
 #   python -c "import secrets; print(secrets.token_urlsafe(50))"
-SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-desarrollo-local-cambiar-en-produccion')
+SECRET_KEY = os.environ.get('SECRET_KEY')
+if not SECRET_KEY:
+    if ENVIRONMENT == 'production':
+        raise ImproperlyConfigured(
+            "SECRET_KEY es obligatoria cuando ENVIRONMENT=production."
+        )
+    SECRET_KEY = 'django-insecure-desarrollo-local-cambiar-en-produccion'
 
-DEBUG = os.environ.get('DEBUG', 'True').lower() in ('true', '1', 'yes')
+default_debug = 'False' if ENVIRONMENT == 'production' else 'True'
+DEBUG = os.environ.get('DEBUG', default_debug).lower() in ('true', '1', 'yes')
+if ENVIRONMENT == 'production' and DEBUG:
+    raise ImproperlyConfigured(
+        "DEBUG debe ser False cuando ENVIRONMENT=production."
+    )
 
 # Hosts permitidos (separados por coma en la variable de entorno)
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '127.0.0.1,localhost').split(',')]
@@ -160,7 +181,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # URLs del frontend permitidas (separadas por coma)
 _cors_raw = os.environ.get('CORS_ORIGINS', 'http://localhost:9006')
 CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_raw.split(',') if o.strip()]
-CORS_ALLOW_ALL_ORIGINS = DEBUG  # Solo en desarrollo
+CORS_ALLOW_ALL_ORIGINS = DEBUG and ENVIRONMENT != 'production'  # Solo en desarrollo
 
 # ============================================================
 # 10. REST FRAMEWORK
@@ -191,7 +212,7 @@ LDAP_USER = os.environ.get('LDAP_USER', '')
 LDAP_PASSWORD = os.environ.get('LDAP_PASSWORD', '')
 LDAP_USER_DN = os.environ.get('LDAP_USER_DN', '')
 LDAP_BASE = os.environ.get('LDAP_BASE', '')
-LDAP_FILTER = os.environ.get('LDAP_FILTER', '(objectClass=*)')
+LDAP_FILTER = os.environ.get('LDAP_FILTER', '(&(objectClass=inetOrgPerson)(uid=*))')
 ATTRIBUTES = ['uid', 'givenName', 'sn', 'mail']
 
 # ============================================================

@@ -4,16 +4,12 @@ import sys
 # Calculate correct paths
 # settings_test.py is at: /app/Arriendos_Backend/settings_test.py
 SETTINGS_DIR = os.path.dirname(os.path.abspath(__file__))
-# /app/Arriendos_Backend
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
-# /app/Arriendos-Backend (where apps like records, roles, etc. are)
-APPS_ROOT = os.path.join(os.path.dirname(PROJECT_ROOT), 'Arriendos-Backend')
+# /app (repo root where manage.py and the apps live)
+PROJECT_ROOT = os.path.dirname(SETTINGS_DIR)
 
-# Add both to Python path
+# Add repo root to Python path
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
-if APPS_ROOT not in sys.path:
-    sys.path.insert(0, APPS_ROOT)
 
 SECRET_KEY = 'test-secret-key-for-testing-only'
 DEBUG = True
@@ -60,7 +56,7 @@ ROOT_URLCONF = 'Arriendos_Backend.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [os.path.join(PROJECT_ROOT, 'templates')],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -101,7 +97,7 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(os.path.dirname(PROJECT_ROOT), 'media')
+MEDIA_ROOT = os.path.join(PROJECT_ROOT, 'media')
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (

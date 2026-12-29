@@ -6,6 +6,7 @@ from django.http import HttpResponse
 from rest_framework.decorators import api_view
 from ldap3 import Server, Connection, ALL, SUBTREE, ALL_ATTRIBUTES
 from ldap3.core.exceptions import LDAPException
+from ldap3.utils.conv import escape_filter_chars
 from django.contrib.auth import get_user_model
 User = get_user_model()
 from .models import Assign
@@ -19,7 +20,6 @@ from roles.permissions import HasModulePermission
 from roles.models import UserRole
 from .audit import create_rbac_audit
 import math
-import re
 import logging
 
 logger = logging.getLogger('business')
@@ -89,7 +89,7 @@ class User_Ldap(APIView):
         try:
             connection = Connection(server, ldap_user, ldap_password, auto_bind=True)
             search_base = settings.LDAP_BASE
-            safe_user = re.escape(str(user)) if user else ''
+            safe_user = escape_filter_chars(str(user)) if user else ''
             search_filter = f"(uid={safe_user})"
             search_attributes = settings.ATTRIBUTES
             connection.search(search_base, search_filter, SUBTREE, attributes=search_attributes)
@@ -199,7 +199,7 @@ def get_user(request):
     try:
         connection = Connection(server, ldap_user, ldap_password, auto_bind=True)
         search_base = settings.LDAP_BASE
-        safe_user = re.escape(str(user)) if user else ''
+        safe_user = escape_filter_chars(str(user)) if user else ''
         search_filter = f"(uid={safe_user})"
         search_attributes = settings.ATTRIBUTES
         connection.search(search_base, search_filter, SUBTREE, attributes=search_attributes)

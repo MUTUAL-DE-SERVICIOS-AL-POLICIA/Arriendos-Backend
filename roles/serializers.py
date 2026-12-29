@@ -123,6 +123,40 @@ class RoleCreateSerializer(serializers.ModelSerializer):
         model = Role
         fields = ['id', 'name', 'description', 'is_active', 'permissions_data']
 
+    def validate(self, data):
+        if self.instance is not None:
+            new_name = data.get('name', self.instance.name)
+            reserved_role_names = {'Administrador', 'Operador'}
+            if self.instance.name in reserved_role_names and new_name != self.instance.name:
+                raise serializers.ValidationError({
+                    'name': f"El rol '{self.instance.name}' es gestionado por el sistema y no puede renombrarse"
+                })
+        return data
+
+    def validate_permissions_data(self, value):
+        if value is None:
+            return value
+        module_ids = set(Module.objects.values_list('id', flat=True))
+        permission_ids = set(Permission.objects.values_list('id', flat=True))
+        seen_modules = set()
+        for item in value:
+            module_id = item.get('module')
+            if module_id not in module_ids:
+                raise serializers.ValidationError(
+                    f"El modulo con id {module_id} no existe"
+                )
+            if module_id in seen_modules:
+                raise serializers.ValidationError(
+                    f"El modulo con id {module_id} esta repetido"
+                )
+            seen_modules.add(module_id)
+            for permission_id in item.get('permissions', []):
+                if permission_id not in permission_ids:
+                    raise serializers.ValidationError(
+                        f"El permiso con id {permission_id} no existe"
+                    )
+        return value
+
     def create(self, validated_data):
         """Crea un nuevo rol y asigna sus permisos por módulo."""
         permissions_data = validated_data.pop('permissions_data', [])
@@ -136,13 +170,15 @@ class RoleCreateSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         """Actualiza un rol existente y reemplaza sus permisos."""
-        permissions_data = validated_data.pop('permissions_data', [])
+        # None = no se envio el campo (conservar permisos).
+        # [] = se envio vacio (quitar todos los permisos).
+        permissions_data = validated_data.pop('permissions_data', None)
         instance.name = validated_data.get('name', instance.name)
         instance.description = validated_data.get('description', instance.description)
         instance.is_active = validated_data.get('is_active', instance.is_active)
         instance.save()
-        if permissions_data:
-            # Eliminar permisos anteriores y crear nuevos
+        if permissions_data is not None:
+            # Eliminar permisos anteriores y crear los nuevos
             RolePermission.objects.filter(role=instance).delete()
             for item in permissions_data:
                 module_id = item.get('module')

@@ -9,20 +9,18 @@ echo "========================================="
 
 # Esperar a que la base de datos este lista (max 60 segundos)
 echo "Verificando conexion a PostgreSQL..."
-python -c "
-import time, sys
-try:
-    import psycopg2
-except ImportError:
-    import subprocess
-    subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'psycopg2-binary', '-q'])
-    import psycopg2
+python - <<'PY'
+import os
+import sys
+import time
 
-host = '${DB_HOST:-127.0.0.1}'
-port = '${DB_PORT:-5432}'
-dbname = '${DB_NAME:-bd_arriendos}'
-user = '${DB_USER:-postgres}'
-password = '${DB_PASSWORD:-123456}'
+import psycopg2
+
+host = os.environ.get('DB_HOST', '127.0.0.1')
+port = os.environ.get('DB_PORT', '5432')
+dbname = os.environ.get('DB_NAME', 'bd_arriendos')
+user = os.environ.get('DB_USER', 'postgres')
+password = os.environ.get('DB_PASSWORD', '')
 
 for i in range(30):
     try:
@@ -30,13 +28,13 @@ for i in range(30):
         conn.close()
         print(f'  BD conectada: {host}:{port}/{dbname}')
         sys.exit(0)
-    except psycopg2.OperationalError as e:
+    except psycopg2.OperationalError:
         print(f'  Intento {i+1}/30 - BD no disponible, esperando 2s...')
         time.sleep(2)
 
 print(f'  ERROR: No se pudo conectar a {host}:{port}/{dbname}')
 sys.exit(1)
-"
+PY
 
 # Aplicar migraciones
 echo "Aplicando migraciones..."

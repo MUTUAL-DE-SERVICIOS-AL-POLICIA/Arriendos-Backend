@@ -321,6 +321,13 @@ class Register_delivered_requirement(generics.ListAPIView):
         permission_classes = [IsAuthenticated, HasModulePermission]
         rbac_module = 'requirements'
         rbac_export = True
+
+        @staticmethod
+        def rbac_export_condition(request):
+            # Sin list_requirements solo genera/retorna el PDF de reserva.
+            # Con list_requirements registra requisitos: exige requirements.add.
+            return not request.data.get('list_requirements')
+
         @swagger_auto_schema(
         operation_description="Registro de requisitos entregados",
         request_body=request_body_schema

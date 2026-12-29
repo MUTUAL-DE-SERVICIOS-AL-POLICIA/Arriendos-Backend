@@ -18,10 +18,12 @@ COPY . /app/
 EXPOSE 9005
 
 ENV DJANGO_SETTINGS_MODULE=Arriendos_Backend.settings
-ENV ENVIRONMENT=development
+# Produccion por defecto; para desarrollo local el .env debe definir
+# ENVIRONMENT=development y DEBUG=True.
+ENV ENVIRONMENT=production
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=5 --start-period=60s \
-    CMD pgrep gunicorn > /dev/null || exit 1
+    CMD pgrep -f "gunicorn|manage.py runserver" > /dev/null || exit 1
 
 RUN chmod +x /app/entrypoint.sh
 ENTRYPOINT ["/app/entrypoint.sh"]

@@ -10,9 +10,9 @@ Este módulo contiene:
 
 Flujo de autenticación:
 1. Si LDAP está habilitado (LDAP_STATUS=True):
-   - Intenta autenticar contra LDAP
-   - Si LDAP es exitoso, sincroniza contraseña en BD local (o crea usuario)
-   - Si LDAP falla, fallback a autenticación contra BD local
+   - Autentica únicamente contra LDAP (sin fallback a BD local)
+   - Si LDAP es exitoso, crea o sincroniza el usuario local con
+     nombre, apellido y correo obtenidos del directorio
 2. Si LDAP está deshabilitado:
    - Autentica contra la base de datos local
 3. Si la autenticación es exitosa:
@@ -27,11 +27,13 @@ from django.conf import settings
 from rest_framework.response import Response
 from django.http import JsonResponse
 from ldap3 import Server, Connection, ALL, SUBTREE
+from ldap3.utils.conv import escape_filter_chars
+from ldap3.utils.dn import escape_rdn
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework import status, generics
+from rest_framework.views import APIView
 from django.contrib.auth import get_user_model
 from users.serializers import UserCustomSerializer
-from django.contrib.auth.hashers import make_password
 from drf_yasg.utils import swagger_auto_schema
 from roles.models import UserRole, RolePermission
 from rest_framework.permissions import IsAuthenticated
@@ -116,6 +118,9 @@ def Bind_User_Ldap(user, password):
         - LDAP_PASSWORD: Contraseña de servicio
         - LDAP_USER_DN: DN base para buscar usuarios
     """
+    if not user or not password:
+        return None
+
     ldap_server = settings.LDAP_SERVER
     ldap_user = settings.LDAP_USER
     ldap_password = settings.LDAP_PASSWORD
@@ -125,7 +130,7 @@ def Bind_User_Ldap(user, password):
         # Conexión inicial con credenciales de servicio
         connection = Connection(server, ldap_user, ldap_password, auto_bind=True)
         # Construir DN del usuario: uid=usuario,ou=users,dc=...
-        user_dn = f"uid={user}, {settings.LDAP_USER_DN}"
+        user_dn = f"uid={escape_rdn(str(user))}, {settings.LDAP_USER_DN}"
         # Intentar autenticar al usuario con su contraseña
         with Connection(server, user_dn, password, auto_bind=True):
             return True
@@ -139,23 +144,80 @@ def Bind_User_Ldap(user, password):
                 pass
 
 
-def Connect_Ldap(request):
-    ldap_server = settings.LDAP_SERVER
-    ldap_user = settings.LDAP_USER
-    ldap_password = settings.LDAP_PASSWORD
-    server = Server(ldap_server, get_info=ALL)
+def Get_Ldap_User(username):
+    """
+    Obtiene los datos basicos de un usuario desde el directorio LDAP.
+
+    Se usa al iniciar sesion para crear o actualizar el usuario local
+    con su nombre, apellido y correo, evitando guardar solo el username.
+
+    Retorna un dict con username, first_name, last_name y email.
+    Si el usuario no existe o ocurre un error, retorna un dict vacio.
+    """
+    username = str(username or '').strip()
+    if not username:
+        return {}
+
+    server = Server(settings.LDAP_SERVER, get_info=ALL)
     connection = None
     try:
-        connection = Connection(server, ldap_user, ldap_password, auto_bind=True)
-        return JsonResponse({"estado":"conectado"}, status=status.HTTP_200_OK)
-    except Exception:
-        return JsonResponse({"error":"falló la conexión"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        connection = Connection(server, settings.LDAP_USER, settings.LDAP_PASSWORD, auto_bind=True)
+        search_filter = f"(uid={escape_filter_chars(username)})"
+        connection.search(
+            settings.LDAP_BASE,
+            search_filter,
+            SUBTREE,
+            attributes=settings.ATTRIBUTES,
+        )
+        if not connection.entries:
+            return {}
+
+        entry = connection.entries[0]
+
+        def get_value(attribute):
+            raw = getattr(entry, attribute, None)
+            return str(raw).strip() if raw else ''
+
+        return {
+            'username': get_value('uid') or username,
+            'first_name': get_value('givenName'),
+            'last_name': get_value('sn'),
+            'email': get_value('mail'),
+        }
+    except Exception as e:
+        security_logger.warning(f"LDAP_LOOKUP_ERROR: usuario={username} error={str(e)}")
+        return {}
     finally:
         if connection:
             try:
                 connection.unbind()
             except Exception:
                 pass
+
+
+class Connect_Ldap(APIView):
+    """Endpoint de diagnostico de conexion LDAP (solo con permisos de usuarios)."""
+
+    permission_classes = [IsAuthenticated, HasModulePermission]
+    rbac_module = 'users'
+
+    def get(self, request):
+        ldap_server = settings.LDAP_SERVER
+        ldap_user = settings.LDAP_USER
+        ldap_password = settings.LDAP_PASSWORD
+        server = Server(ldap_server, get_info=ALL)
+        connection = None
+        try:
+            connection = Connection(server, ldap_user, ldap_password, auto_bind=True)
+            return Response({"estado": "conectado"}, status=status.HTTP_200_OK)
+        except Exception:
+            return Response({"error": "falló la conexión"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        finally:
+            if connection:
+                try:
+                    connection.unbind()
+                except Exception:
+                    pass
 
 User = get_user_model()
 
@@ -169,11 +231,10 @@ class Auth(TokenObtainPairView):
 
     Flujo de autenticación:
     1. Si LDAP está habilitado (LDAP_STATUS=True):
-       a. Intenta autenticar contra LDAP
+       a. Autentica únicamente contra LDAP (sin fallback a BD local)
        b. Si LDAP es exitoso:
-          - Sincroniza contraseña en BD local (o crea usuario si no existe)
-       c. Si LDAP falla:
-          - Fallback a autenticación contra BD local
+          - Crea o actualiza el usuario local con nombre, apellido
+            y correo obtenidos del directorio
     2. Si LDAP está deshabilitado:
        a. Autentica contra la base de datos local
     3. Si la autenticación es exitosa (LDAP o local):
@@ -208,8 +269,8 @@ class Auth(TokenObtainPairView):
         return request.META.get('REMOTE_ADDR', '0.0.0.0')
 
     def post(self, request, *args, **kwargs):
-        username = request.data.get('username')
-        password = request.data.get('password')
+        username = str(request.data.get('username') or '').strip()
+        password = request.data.get('password') or ''
         ip = self._get_client_ip(request)
         response = None
         user = None
@@ -225,16 +286,27 @@ class Auth(TokenObtainPairView):
 
             if ldap_ok:
                 # LDAP exitoso: crear o sincronizar usuario en BD local
+                ldap_data = Get_Ldap_User(username)
                 try:
                     user = User.objects.get(username=username)
-                    user.password = make_password(password)
+                    # set_password hace el hash una sola vez; antes se pasaba
+                    # make_password() a create_user/set_password y se hasheaba dos veces.
+                    user.set_password(password)
+                    if ldap_data.get('first_name'):
+                        user.first_name = ldap_data['first_name']
+                    if ldap_data.get('last_name'):
+                        user.last_name = ldap_data['last_name']
+                    if ldap_data.get('email'):
+                        user.email = ldap_data['email']
                     user.save()
                 except User.DoesNotExist:
-                    # Usuario no existe en DB local, crearlo
+                    # Usuario no existe en DB local, crearlo con datos de LDAP
                     user = User.objects.create_user(
                         username=username,
-                        password=make_password(password),
-                        first_name=username,
+                        password=password,
+                        first_name=ldap_data.get('first_name') or username,
+                        last_name=ldap_data.get('last_name') or '',
+                        email=ldap_data.get('email') or '',
                     )
 
         # Si LDAP está habilitado pero falló, rechazar login (sin fallback a DB)
@@ -391,7 +463,7 @@ class Users_Ldap(generics.GenericAPIView):
 
             # Filtrar usuarios que NO existen en la BD local
             for entry in connection.entries:
-                if not entry.uid in user_to_compare:
+                if entry.uid and not entry.uid in user_to_compare:
                     user = {
                         "username": str(entry.uid) if entry.uid else '',
                         "first_name": str(entry.givenName) if entry.givenName else '',

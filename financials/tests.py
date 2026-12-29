@@ -8,6 +8,7 @@ from customers.models import Customer, Customer_type, Contact
 from plans.models import Plan
 from rooms.models import Property, Room
 from products.models import Product, Rate, HourRange
+from roles.models import Module, Permission, Role, RolePermission, UserRole
 from django.utils import timezone
 from datetime import timedelta
 
@@ -418,6 +419,38 @@ class TestDiscountWarranty:
         assert 'producto' in response.data['error'].lower()
 
 
+@pytest.mark.django_db
+class TestDiscountWarrantyPermission:
+    """Un rol de solo lectura no debe poder descontar garantia."""
+
+    def test_documents_view_is_not_enough_to_discount_warranty(self):
+        user = User.objects.create_user(username='visual', password='pass123')
+        role = Role.objects.create(name='VisualizadorTest')
+        for module_codename in ('documents', 'financials'):
+            module, _ = Module.objects.get_or_create(
+                codename=module_codename,
+                defaults={'name': module_codename},
+            )
+            view_permission, _ = Permission.objects.get_or_create(
+                codename='view',
+                defaults={'name': 'Ver'},
+            )
+            role_permission, _ = RolePermission.objects.get_or_create(
+                role=role,
+                module=module,
+            )
+            role_permission.permissions.add(view_permission)
+        UserRole.objects.create(user=user, role=role)
+
+        client = APIClient()
+        client.force_authenticate(user=user)
+        response = client.post('/api/financials/discount_warranty/', {
+            'rental': 1, 'product': 1, 'detail': 'Daño', 'discount': 50,
+        }, format='json')
+
+        assert response.status_code == 403
+
+
 # ─────────────────────────────────────────────
 # Warranty_Returned tests
 # ─────────────────────────────────────────────
@@ -478,7 +511,7 @@ class TestWarrantyReturned:
 
 @pytest.mark.django_db
 class TestWarrantyReturnRequest:
-    """GET /api/financials/warranty_request/?rental=X — solicitud devolución"""
+    """POST /api/financials/warranty_request/ — solicitud devolución"""
 
     def setup_method(self):
         self.client = APIClient()
@@ -491,17 +524,25 @@ class TestWarrantyReturnRequest:
             rental=rental, voucher_number='W1', income=Decimal('1000'),
             discount=Decimal('0'), returned=Decimal('0'), balance=Decimal('1000')
         )
-        response = self.client.get(f'/api/financials/warranty_request/?rental={rental.id}')
+        response = self.client.post(
+            '/api/financials/warranty_request/',
+            {'rental': rental.id},
+            format='json',
+        )
         assert response.status_code == 200
         assert response['Content-Type'] == 'application/pdf'
 
     def test_no_warranty_movements_returns_400(self):
         rental = _make_rental(3)
-        response = self.client.get(f'/api/financials/warranty_request/?rental={rental.id}')
+        response = self.client.post(
+            '/api/financials/warranty_request/',
+            {'rental': rental.id},
+            format='json',
+        )
         assert response.status_code == 400
 
     def test_missing_rental_param_returns_404(self):
-        response = self.client.get('/api/financials/warranty_request/')
+        response = self.client.post('/api/financials/warranty_request/', {}, format='json')
         assert response.status_code == 404
 
 

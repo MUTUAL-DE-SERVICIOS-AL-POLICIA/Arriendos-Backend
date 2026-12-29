@@ -28,7 +28,7 @@ from .serializers import (
     UserWithRoleSerializer
 )
 from roles.permissions import HasModulePermission
-from users.audit import create_rbac_audit
+from threadlocals.threadlocals import set_thread_variable
 import math
 
 
@@ -151,6 +151,7 @@ class Role_List_Create_View(generics.GenericAPIView):
         })
 
     def post(self, request, *args, **kwargs):
+        set_thread_variable('thread_user', request.user)
         # Solo Administrador o is_superuser puede crear roles
         if not request.user.is_superuser:
             try:
@@ -163,7 +164,6 @@ class Role_List_Create_View(generics.GenericAPIView):
         serializer = RoleCreateSerializer(data=request.data)
         if serializer.is_valid():
             role = serializer.save()
-            create_rbac_audit(request.user, "ROLE_CREATE", f"Creó rol '{role.name}'", role.id)
             return Response({
                 "status": "success",
                 "data": RoleSerializer(role).data
@@ -214,6 +214,7 @@ class Role_Detail_View(generics.GenericAPIView):
 
     def patch(self, request, pk, *args, **kwargs):
         """Actualiza un rol existente (actualización parcial)."""
+        set_thread_variable('thread_user', request.user)
         # Solo Administrador o is_superuser puede editar roles
         if not request.user.is_superuser:
             try:
@@ -228,7 +229,6 @@ class Role_Detail_View(generics.GenericAPIView):
             serializer = RoleCreateSerializer(role, data=request.data, partial=True)
             if serializer.is_valid():
                 role = serializer.save()
-                create_rbac_audit(request.user, "ROLE_UPDATE", f"Actualizó rol '{role.name}'", role.id)
                 return Response({
                     "status": "success",
                     "data": RoleSerializer(role).data
@@ -249,6 +249,7 @@ class Role_Detail_View(generics.GenericAPIView):
         Valida que no tenga usuarios asignados antes de eliminar.
         Solo Administrador o is_superuser puede eliminar roles.
         """
+        set_thread_variable('thread_user', request.user)
         # Solo Administrador o is_superuser puede eliminar roles
         if not request.user.is_superuser:
             try:
@@ -266,9 +267,7 @@ class Role_Detail_View(generics.GenericAPIView):
                     "status": "fail",
                     "message": "No se puede eliminar un rol asignado a usuarios"
                 }, status=status.HTTP_400_BAD_REQUEST)
-            role_name = role.name
             role.delete()
-            create_rbac_audit(request.user, "ROLE_DELETE", f"Eliminó rol '{role_name}'", pk)
             return Response({
                 "status": "success",
                 "message": "Rol eliminado correctamente"
@@ -301,8 +300,10 @@ class UserRole_Assign_View(generics.GenericAPIView):
     """
     permission_classes = [IsAuthenticated, HasModulePermission]
     rbac_module = 'users'
+    rbac_action_map = {'POST': 'change'}
 
     def post(self, request, *args, **kwargs):
+        set_thread_variable('thread_user', request.user)
         # Solo Administrador o is_superuser puede asignar roles
         if not request.user.is_superuser:
             try:
@@ -315,12 +316,6 @@ class UserRole_Assign_View(generics.GenericAPIView):
         serializer = UserRoleCreateSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             user_role = serializer.save()
-            target_user = User.objects.get(id=user_role.user_id)
-            create_rbac_audit(
-                request.user, "ROLE_ASSIGN",
-                f"Asignó rol '{user_role.role.name}' a usuario '{target_user.username}'",
-                user_role.id
-            )
             return Response({
                 "status": "success",
                 "data": UserRoleSerializer(user_role).data
@@ -371,6 +366,7 @@ class UserRole_Detail_View(generics.GenericAPIView):
 
     def delete(self, request, pk, *args, **kwargs):
         """Elimina la asignación de rol de un usuario."""
+        set_thread_variable('thread_user', request.user)
         # Solo Administrador o is_superuser puede quitar roles
         if not request.user.is_superuser:
             try:
@@ -396,14 +392,7 @@ class UserRole_Detail_View(generics.GenericAPIView):
                     if not request.data.get('confirm'):
                         return Response({"status": "warning", "message": "Está a punto de remover al último administrador. Envíe confirm=true para continuar."}, status=status.HTTP_400_BAD_REQUEST)
 
-            target_user = User.objects.get(id=user_role.user_id)
-            role_name = user_role.role.name
             user_role.delete()
-            create_rbac_audit(
-                request.user, "ROLE_REMOVE",
-                f"Removió rol '{role_name}' de usuario '{target_user.username}'",
-                pk
-            )
             return Response({
                 "status": "success",
                 "message": "Rol removido del usuario"

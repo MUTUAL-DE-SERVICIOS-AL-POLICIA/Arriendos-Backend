@@ -70,7 +70,10 @@ Editar `.env` con tus valores (ver [Variables de Entorno](#9-variables-de-entorn
 python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 
 # Editar .env con:
+# ENVIRONMENT=production
+# DEBUG=False
 # SECRET_KEY=<generar-arriba>
+# ADMIN_PASSWORD=<password-fuerte-para-admin-inicial>
 # DB_HOST=<IP_SERVIDOR_BD>
 # DB_PORT=<PUERTO_BD>
 # DB_NAME=<NOMBRE_BD>
@@ -79,6 +82,9 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 # ALLOWED_HOSTS=127.0.0.1,<IP_SERVIDOR>
 # CORS_ORIGINS=http://<IP_SERVIDOR>:83
 ```
+
+> **ADMIN_PASSWORD** es obligatorio la primera vez que se crea el usuario `admin`.
+> Si el usuario ya existe, el valor se ignora. No use `admin123` en produccion.
 
 ### Paso 3: Construir y levantar Backend
 ```bash
@@ -107,18 +113,21 @@ cd ../arriendos-frontend
 git checkout dev-roles
 ```
 
-Crear `.env` del frontend (esto es build-time, se quema en la imagen):
+El frontend lee la URL del backend en **build-time**. Para Docker se pasan
+como `--build-arg` (no se hornea el `.env` local en la imagen):
 ```bash
-cat > .env << EOF
-VITE_HOST_BACKEND="http://<IP_SERVIDOR>:9005/"
-VITE_HOST='<IP_SERVIDOR>'
-VITE_PORT='4300'
-EOF
+# Opcional para desarrollo local con Vite:
+# VITE_HOST_BACKEND="http://localhost:9005/"
+# VITE_HOST='localhost'
+# VITE_PORT='9006'
 ```
 
 ### Paso 6: Construir y levantar Frontend
 ```bash
-docker build -t arriendos-frontend:latest .
+docker build \
+  --build-arg VITE_DEPLOY_ENV=prod \
+  --build-arg VITE_HOST_BACKEND="http://<IP_SERVIDOR>:9005/" \
+  -t arriendos-frontend:latest .
 docker run -d \
   --name arriendos-frontend \
   --restart unless-stopped \
@@ -174,7 +183,10 @@ docker tag arriendos-frontend:latest arriendos-frontend:backup-$(date +%Y%m%d_%H
 git pull origin dev-roles
 
 # Reconstruir y reiniciar
-docker build -t arriendos-frontend:latest .
+docker build \
+  --build-arg VITE_DEPLOY_ENV=prod \
+  --build-arg VITE_HOST_BACKEND="http://<IP_SERVIDOR>:9005/" \
+  -t arriendos-frontend:latest .
 docker stop arriendos-frontend && docker rm arriendos-frontend
 docker run -d \
   --name arriendos-frontend \
@@ -260,7 +272,10 @@ docker run -d \
 
 # Frontend
 cd ../arriendos-frontend
-docker build -t arriendos-frontend:latest .
+docker build \
+  --build-arg VITE_DEPLOY_ENV=prod \
+  --build-arg VITE_HOST_BACKEND="http://<IP_SERVIDOR>:9005/" \
+  -t arriendos-frontend:latest .
 docker stop arriendos-frontend 2>/dev/null || true
 docker rm arriendos-frontend 2>/dev/null || true
 docker run -d \
@@ -394,17 +409,18 @@ Ver `.env.example` para la lista completa. Aqui las variables criticas:
 | Variable | Descripcion | Ejemplo |
 |----------|-------------|---------|
 | `SECRET_KEY` | Clave secreta Django (generar con `python3 -c "import secrets; print(secrets.token_urlsafe(50))"`) | `abc123...` |
-| `DEBUG` | True=desarrollo, False=produccion | `True` |
+| `DEBUG` | True=desarrollo, False=produccion (obligado False en produccion) | `False` |
+| `ADMIN_PASSWORD` | Password inicial del usuario `admin` si no existe | `password_fuerte` |
 | `ALLOWED_HOSTS` | IPs/dominios permitidos, separados por coma | `127.0.0.1,192.168.1.100` |
 | `CORS_ORIGINS` | URLs del frontend permitidas, separadas por coma | `http://192.168.1.100:83` |
-| `ENVIRONMENT` | `development` (runserver) o `production` (Gunicorn) | `development` |
+| `ENVIRONMENT` | `development` (runserver) o `production` (Gunicorn) | `production` |
 | `DB_HOST` | IP del servidor PostgreSQL | `192.168.1.200` |
 | `DB_PORT` | Puerto PostgreSQL | `5432` |
 | `DB_NAME` | Nombre de la BD | `bd_arriendos` |
 | `DB_USER` | Usuario de BD | `postgres` |
 | `DB_PASSWORD` | Password de BD | `tu_password` |
 | `LDAP_STATUS` | Activar autenticacion LDAP | `False` |
-| `LDAP_SERVER` | URL del servidor LDAP | `ldap://192.168.1.10:3891` |
+| `LDAP_SERVER` | URL del servidor LDAP (preferir `ldaps://` o red protegida) | `ldaps://192.168.1.10:636` |
 | `LDAP_USER` | Bind DN del admin LDAP | `cn=admin,dc=empresa,dc=gob,dc=bo` |
 | `LDAP_PASSWORD` | Password del admin LDAP | `tu_password_ldap` |
 | `LDAP_USER_DN` | DN donde buscar usuarios | `ou=usuarios,dc=empresa,dc=gob,dc=bo` |

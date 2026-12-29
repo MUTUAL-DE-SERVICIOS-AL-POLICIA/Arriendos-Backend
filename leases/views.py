@@ -608,6 +608,14 @@ class Register_additional_hour_applied(generics.RetrieveUpdateDestroyAPIView):
     rbac_export = True
     serializer_class = Additional_hour_AppliedSerializer
 
+    @staticmethod
+    def rbac_export_condition(request):
+        # Solo es exportacion si no se envian datos para registrar la hora extra.
+        return all(
+            request.data.get(field) is None
+            for field in ('number', 'description', 'voucher_number', 'price')
+        )
+
     @swagger_auto_schema(
     operation_description="Registrar hora adicional al producto seleccionado",
     request_body=request_body_schema

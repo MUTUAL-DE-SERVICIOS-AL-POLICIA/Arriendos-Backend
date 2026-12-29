@@ -1,5 +1,5 @@
 import os
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from roles.models import Module, Permission, Role, RolePermission, UserRole
 from django.contrib.auth import get_user_model
 User = get_user_model()
@@ -21,6 +21,7 @@ class Command(BaseCommand):
             {'name': 'Usuarios', 'codename': 'users', 'description': 'Gestion de usuarios y roles del sistema'},
             {'name': 'Registros', 'codename': 'records', 'description': 'Consulta de registros de cambios del sistema'},
             {'name': 'Documentos', 'codename': 'documents', 'description': 'Acceso a documentos PDF, Excel y reportes'},
+            {'name': 'Planes', 'codename': 'plans', 'description': 'Consulta de planes de descuento'},
         ]
 
         permissions_data = [
@@ -62,6 +63,7 @@ class Command(BaseCommand):
                     modules['leases']: [permissions['view'], permissions['add'], permissions['change']],
                     modules['financials']: [permissions['view']],
                     modules['requirements']: [permissions['view']],
+                    modules['plans']: [permissions['view']],
                 },
             },
             'Visualizador': {
@@ -71,31 +73,35 @@ class Command(BaseCommand):
         }
 
         for role_name, config in roles_config.items():
-            role, _ = Role.objects.get_or_create(
+            role, role_created = Role.objects.get_or_create(
                 name=role_name,
                 defaults={'description': config['description']}
             )
             self.stdout.write(f'  Rol: {role.name}')
 
-            RolePermission.objects.filter(role=role).delete()
-            for module, perms in config['modules'].items():
-                rp = RolePermission.objects.create(role=role, module=module)
-                rp.permissions.set(perms)
+            # No borrar permisos ya configurados: esto se ejecuta en cada
+            # arranque y antes reiniciaba las personalizaciones del admin.
+            if role_created or not RolePermission.objects.filter(role=role).exists():
+                for module, perms in config['modules'].items():
+                    rp, _ = RolePermission.objects.get_or_create(role=role, module=module)
+                    rp.permissions.set(perms)
+            else:
+                self.stdout.write(f'    Permisos existentes conservados para {role.name}')
 
-        admin_user, created = User.objects.get_or_create(
-            username='admin',
-            defaults={
-                'first_name': 'Administrador',
-                'last_name': 'Sistema',
-                'is_staff': True,
-                'is_superuser': True,
-            }
-        )
-        if created:
-            admin_password = os.environ.get('ADMIN_PASSWORD', 'admin123')
-            admin_user.set_password(admin_password)
-            admin_user.save()
-            self.stdout.write(f'  Usuario admin creado')
+        admin_user = User.objects.filter(username='admin').first()
+        if admin_user is None:
+            admin_password = os.environ.get('ADMIN_PASSWORD')
+            if not admin_password:
+                raise CommandError(
+                    "Debe definir ADMIN_PASSWORD para crear el usuario administrador inicial."
+                )
+            admin_user = User.objects.create_superuser(
+                username='admin',
+                password=admin_password,
+                first_name='Administrador',
+                last_name='Sistema',
+            )
+            self.stdout.write('  Usuario admin creado')
 
         admin_role = Role.objects.get(name='Administrador')
         UserRole.objects.get_or_create(user=admin_user, defaults={'role': admin_role})

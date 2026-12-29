@@ -19,6 +19,7 @@ cd Arriendos-Backend
 git checkout dev-roles
 cp .env.example .env
 # Editar .env con tus valores (ver .env.example para opciones)
+# En particular: SECRET_KEY y ADMIN_PASSWORD (obligatorio en el primer arranque).
 ```
 
 ### 2. Levantar con Docker
@@ -81,9 +82,10 @@ Toda la configuracion se controla via variables de entorno. Copia `.env.example`
 | `DB_PASSWORD` | Password BD | `***` |
 | `SECRET_KEY` | Clave Django | `<generar>` |
 | `DEBUG` | Modo debug | `True` / `False` |
-| `ENVIRONMENT` | Entorno | `local` / `development` / `production` |
+| `ADMIN_PASSWORD` | Password del `admin` inicial | `***` |
+| `ENVIRONMENT` | Entorno | `development` / `production` |
 | `LDAP_STATUS` | LDAP activo | `True` / `False` |
-| `LDAP_SERVER` | URL del servidor LDAP | `ldap://ldap.tudominio.com:389` |
+| `LDAP_SERVER` | URL del servidor LDAP (preferir `ldaps://`) | `ldaps://ldap.tudominio.com:636` |
 | `LDAP_USER` | Usuario administrador LDAP | `cn=admin,dc=tudominio,dc=com` |
 | `LDAP_PASSWORD` | Password LDAP | `***` |
 
@@ -95,7 +97,7 @@ Ver `.env.example` para todas las variables disponibles.
 
 ```bash
 # Ejecutar tests
-docker exec -w /app/Arriendos-Backend arriendos-app python -m pytest tests/ -v
+docker exec -w /app arriendos-app python -m pytest -v
 
 # Verificar migraciones
 docker exec arriendos-app python manage.py migrate --check

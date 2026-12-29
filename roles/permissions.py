@@ -107,7 +107,18 @@ class HasModulePermission(permissions.BasePermission):
             return False
 
         method = request.method
-        if getattr(view, 'rbac_export', False) and method == 'POST':
+        is_export = getattr(view, 'rbac_export', False) and method == 'POST'
+        if is_export:
+            # Un endpoint mixto puede indicar con rbac_export_condition(request)
+            # si este POST concreto es solo generacion/impresion de documento.
+            condition = getattr(view, 'rbac_export_condition', None)
+            if callable(condition):
+                try:
+                    is_export = bool(condition(request))
+                except Exception:
+                    is_export = False
+
+        if is_export:
             required_action = 'view'
             rbac_module = 'documents'
         else:
@@ -118,6 +129,11 @@ class HasModulePermission(permissions.BasePermission):
                 'PATCH': 'change',
                 'DELETE': 'delete',
             }
+            # Permite que un endpoint POST defina otra accion RBAC explicita
+            # (por ejemplo, asignar un rol es 'change' y no 'add').
+            custom_actions = getattr(view, 'rbac_action_map', None)
+            if isinstance(custom_actions, dict):
+                action_map.update(custom_actions)
             required_action = action_map.get(method, 'view')
 
         role_perms = RolePermission.objects.filter(role=role, module__codename=rbac_module)

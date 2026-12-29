@@ -1,5 +1,5 @@
 """
-Signals para registrar auditoria de roles, permisos y login.
+Signals para registrar auditoria de roles, permisos y asignaciones de rol.
 
 Captura cambios en:
 - Role (crear, editar, eliminar)
@@ -13,8 +13,6 @@ Fecha: 2026
 import logging
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
-from django.contrib.auth import get_user_model
-User = get_user_model()
 from threadlocals.threadlocals import get_thread_variable
 
 from roles.models import Role, RolePermission, UserRole
@@ -91,20 +89,3 @@ def user_role_post_delete(sender, instance, **kwargs):
     detail = f"Rol '{instance.role.name}' removido de usuario '{instance.user.username}'"
     create_record(user, 'delete', 'UserRole', instance.id, detail)
     business_logger.info(f"USERROLE_DELETE: {instance.user.username} -> {instance.role.name}")
-
-
-@receiver(post_save, sender=User)
-def user_post_save(sender, instance, created, **kwargs):
-    if created:
-        user = get_current_user()
-        detail = f"Usuario '{instance.username}' creado"
-        create_record(user, 'create', 'User', instance.id, detail)
-        business_logger.info(f"USER_CREATE: {instance.username}")
-
-
-@receiver(post_delete, sender=User)
-def user_post_delete(sender, instance, **kwargs):
-    user = get_current_user()
-    detail = f"Usuario '{instance.username}' eliminado"
-    create_record(user, 'delete', 'User', instance.id, detail)
-    business_logger.info(f"USER_DELETE: {instance.username}")

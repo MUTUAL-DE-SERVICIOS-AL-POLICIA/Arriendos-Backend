@@ -19,6 +19,9 @@ Comportamientos críticos cubiertos:
 import pytest
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
+from django.contrib.auth.hashers import check_password
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from roles.models import Module, Permission, Role, RolePermission, UserRole
 
 
@@ -227,6 +230,21 @@ class TestRoleAdminOnly:
         assert response.status_code == 201
         assert Role.objects.filter(name='NuevoRol').exists()
 
+    def test_admin_can_clear_all_permissions_of_a_role(self):
+        """PATCH con permissions_data=[] debe quitar todos los permisos."""
+        admin = User.objects.create_superuser(username='admin_clear', password='pass123')
+        self.client.force_authenticate(user=admin)
+
+        role = Role.objects.create(name='RolConPermisos')
+        _grant_permission(role, 'products', 'view')
+
+        response = self.client.patch(f'/api/roles/{role.id}', {
+            'permissions_data': []
+        }, format='json')
+
+        assert response.status_code == 200
+        assert RolePermission.objects.filter(role=role).count() == 0
+
     def test_role_delete_with_users_fails(self):
         """No se puede eliminar un rol que tiene usuarios asignados."""
         admin = User.objects.create_superuser(username='admin', password='pass123')
@@ -256,3 +274,33 @@ class TestRoleAdminOnly:
         assert response.status_code == 200
         assert response.data['role'] == 'Operador'
         assert 'products.view' in response.data['permissions']
+
+
+@pytest.mark.django_db
+class TestCreateInitialRolesCommand:
+    """Comportamiento del bootstrap RBAC."""
+
+    def test_requires_admin_password_when_admin_does_not_exist(self, monkeypatch):
+        monkeypatch.delenv('ADMIN_PASSWORD', raising=False)
+
+        with pytest.raises(CommandError):
+            call_command('create_initial_roles')
+
+    def test_creates_admin_with_env_password_and_preserves_role_permissions(self, monkeypatch):
+        monkeypatch.setenv('ADMIN_PASSWORD', 'SuperSecureTestPass123!')
+        call_command('create_initial_roles')
+
+        admin = User.objects.get(username='admin')
+        assert admin.is_superuser
+        assert check_password('SuperSecureTestPass123!', admin.password)
+
+        operador = Role.objects.get(name='Operador')
+        product_permission = RolePermission.objects.get(
+            role=operador, module__codename='products'
+        )
+        product_permission.permissions.clear()
+
+        call_command('create_initial_roles')
+
+        product_permission.refresh_from_db()
+        assert product_permission.permissions.count() == 0

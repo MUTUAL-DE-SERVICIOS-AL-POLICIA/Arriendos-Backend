@@ -118,7 +118,7 @@ class AvailableByRentalApi(generics.GenericAPIView):
     basándose en los datos reales de cada alquiler.
     """
     permission_classes = [IsAuthenticated, HasModulePermission]
-    rbac_module = 'records'
+    rbac_module = 'documents'
 
     def get(self, request, *args, **kwargs):
         try:
